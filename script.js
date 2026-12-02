@@ -83,6 +83,7 @@ function toggleModMaker() {}
 
 // ===== VERSION SELECTOR =====
 let _selectedVersion = '';
+let _selectedExternalKind = null; // null = bundled; direct = chunked external client; launcher = external launcher
 
 function toggleVersionDropdown() {
     const dd  = document.getElementById('version-dropdown');
@@ -150,6 +151,7 @@ function getEffectiveLaunchMethod() {
 }
 
 function selectVersion(path, label, isWasm) {
+    _selectedExternalKind = null;
     window._customActive = false;
     _selectedVersion = path;
     const lbl = document.getElementById('version-label');
@@ -165,6 +167,26 @@ function selectVersion(path, label, isWasm) {
     const badge = document.getElementById('mode-badge-text');
     if (badge) badge.textContent = modeLabels[method] || method.toUpperCase();
     setStatus('VERSION: <span class="hl">' + label + '</span>');
+}
+
+// These large files are deployed as chunked directories with their own
+// manifest, service worker and reconstructed __gx_file__ response. They must
+// stay on xk-mc.pages.dev; never fetch/rewrite them into Blob or about:blank.
+function selectExternalClient(url, label, kind = 'direct') {
+    window._customActive = false;
+    _selectedVersion = url;
+    _selectedExternalKind = kind;
+    const lbl = document.getElementById('version-label');
+    if (lbl) lbl.textContent = label;
+    document.getElementById('version-dropdown')?.classList.remove('open');
+    document.getElementById('version-select')?.classList.remove('open');
+    const btn = document.getElementById('play-btn');
+    if (btn) btn.disabled = false;
+    document.querySelectorAll('.version-option').forEach(o => o.classList.remove('active-ver'));
+    if (event && event.currentTarget) event.currentTarget.classList.add('active-ver');
+    const badge = document.getElementById('mode-badge-text');
+    if (badge) badge.textContent = kind === 'launcher' ? 'LAUNCHER' : 'NATIVE ORIGIN';
+    setStatus((kind === 'launcher' ? 'LAUNCHER: ' : 'EXTERNAL CLIENT: ') + '<span class="hl">' + label + '</span>');
 }
 
 document.addEventListener('click', e => {
@@ -348,6 +370,18 @@ async function warnIfModsWontWork() {
 async function playGame() {
     if (window._customActive && window._customHtml) { return playCustom(); }
     if (!_selectedVersion) { showToast('Select a version first.', true); return; }
+
+    // Open synchronously from the click event: popup blockers may reject a
+    // window.open performed after awaiting mod checks or source resolution.
+    // Native origin is mandatory for chunked clients because their service
+    // worker intercepts __gx_file__ and serves verified byte ranges.
+    if (_selectedExternalKind === 'direct' || _selectedExternalKind === 'launcher') {
+        const win = window.open(_selectedVersion, '_blank');
+        if (!win) { showToast('Popup blocked — allow popups for this site.', true); return; }
+        setStatus(_selectedExternalKind === 'launcher' ? 'LAUNCHER OPENED' : 'CLIENT OPENED IN NATIVE ORIGIN MODE');
+        return;
+    }
+
     await warnIfModsWontWork();
 
     // HARD OVERRIDE: on Cloudflare Workers (*.workers.dev), always use blob.
